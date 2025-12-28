@@ -2,6 +2,7 @@
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Devices.Enumeration;
+using Windows.Graphics.Printing;
 using Windows.Security.Cryptography;
 using Windows.Storage.Streams;
 
@@ -22,24 +23,57 @@ public static class ReadContourData
 
     public static async Task Main()
     {
+        
+        // Define Association Endpoint (AEP) service properties to request
+        // https://learn.microsoft.com/en-gb/windows/win32/properties/devices-bumper
+        
+        // Key: System.DeviceInterface.Bluetooth.VendorId, Value: 359
+        // Key: System.DeviceInterface.Bluetooth.VendorIdSource, Value: 1
+        
+        // Vendor ID source: https://learn.microsoft.com/en-us/windows/win32/properties/props-system-deviceinterface-bluetooth-vendoridsource
+        // 0x01 => Bluetooth SIG assigned vendor ID
+        // Vendor IDs found in https://www.bluetooth.com/specifications/assigned-numbers/ (chapter 7 - Company Identifiers)
+
+        // Contour Next device is vendor ID 359 = 0x0167, Ascensia Diabetes Care US Inc. 
+        
         // TODO: only include necessary properties
         string[] requestedProperties =
         [
+            
+            "System.DeviceInterface.Bluetooth.DeviceAddress",
+            "System.DeviceInterface.Bluetooth.Flags",
+            "System.DeviceInterface.Bluetooth.LastConnectedTime",
+            "System.DeviceInterface.Bluetooth.Manufacturer",
+            "System.DeviceInterface.Bluetooth.ModelNumber",
+            "System.DeviceInterface.Bluetooth.ProductId",
+            "System.DeviceInterface.Bluetooth.ProductVersion",
+            "System.DeviceInterface.Bluetooth.ServiceGuid",
+            "System.DeviceInterface.Bluetooth.VendorId",
+            "System.DeviceInterface.Bluetooth.VendorIdSource",
+            "System.Devices.Aep.Bluetooth.Cod.Major",
+            "System.Devices.Aep.Bluetooth.Cod.Minor",
             "System.Devices.Aep.DeviceAddress",
-//            "System.Devices.Aep.IsConnected",
-            // "System.Devices.Aep.Bluetooth.Le.IsConnectable",
-            // "System.Devices.Aep.Manufacturer",
-             "System.Devices.Aep.Bluetooth.Le.Appearance",
-            // "System.Devices.Aep.IsPresent",
-            // "System.Devices.Aep.IsPaired",
-            // "System.Devices.Aep.ModelId",
-            // "System.Devices.Aep.ModelName",
-            // "System.Devices.Aep.Bluetooth.Le.AddressType",
-             "System.Devices.Aep.Bluetooth.Le.Appearance.Category",
-             "System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory",
-            // "System.Devices.Aep.CanPair"
+            "System.Devices.Aep.IsConnected",
+            "System.Devices.Aep.Manufacturer",
+            "System.Devices.Aep.IsPresent",
+            "System.Devices.Aep.IsPaired",
+            "System.Devices.Aep.CanPair",
+            "System.Devices.Aep.ModelId",
+            "System.Devices.Aep.ModelName",
+            "System.Devices.Aep.Bluetooth.Le.AddressType",
+            "System.Devices.Aep.Bluetooth.Le.Appearance",
+            "System.Devices.Aep.Bluetooth.Le.Appearance.Category",
+            "System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory",
+            "System.Devices.Aep.Bluetooth.Le.IsConnectable"
         ];
 
+        
+        // Discover Bluetooth LE devices
+        // https://learn.microsoft.com/en-us/windows/uwp/devices-sensors/aep-service-class-ids
+        //
+        // Set up Advanced Query Syntax (AQS) filter using protocol ID for Bluetooth LE
+        // Bluetooth LE protocol ID: {bb7bb05e-5972-42b5-94fc-76eaa7084d49}
+        
         // ReSharper disable once InconsistentNaming
         const string aqsAllBluetoothLEDevices =
             "(System.Devices.Aep.ProtocolId:=\"{bb7bb05e-5972-42b5-94fc-76eaa7084d49}\")";
@@ -55,16 +89,24 @@ public static class ReadContourData
         // add callback handler for watcher
         deviceWatcher.Added += (sender, info) =>
         {
+
+            // Appearance characteristic defined in Bluetooth Core spec chapter 12.2 APPEARANCE CHARACTERISTIC
+            // Appearance values defined in Bluetooth Assigned Numbers spec chapter 2.6 Appearance Values
+
+            // Glucose Meter appearance category ranges are 0x0400 to 0x043F (1024 to 1087)
+            // Generic Glucose Meter appearance sub-category values: category = 0x010 (16), subcategory: 0x00 (0)
+            
             var appearance = (ushort)info.Properties["System.Devices.Aep.Bluetooth.Le.Appearance"];
             var appearanceCategory = (ushort)info.Properties["System.Devices.Aep.Bluetooth.Le.Appearance.Category"];
             var appearanceSubcategory =
                 (ushort)info.Properties["System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory"];
-
-            if (appearance == 1024 || (appearanceCategory == 16 && appearanceSubcategory == 0))
+            
+            // TODO: merge branches or remove check for Contour name -> make generic
+            if (appearance is >= 1024 and <= 1087 || (appearanceCategory == 16 && appearanceSubcategory == 0))
             {
                 deviceWatcher.Stop();
                 glucoseDeviceInformation = info;
-                Console.WriteLine("Found device with appearance = Generic Glucose Meter.");
+                Console.WriteLine("Found device with appearance = Glucose Meter.");
                 Console.WriteLine("Name: " + info.Name + " , address: " +
                                   info.Properties["System.Devices.Aep.DeviceAddress"]);
             }
@@ -75,14 +117,15 @@ public static class ReadContourData
                 Console.WriteLine("Found device with name starting with 'Contour': " + info.Name + " , address: " +
                                   info.Properties["System.Devices.Aep.DeviceAddress"]);
             }
+
         };
 
         // set up default no-op callbacks
-        deviceWatcher.Updated += (sender, info) => { Console.WriteLine("Watcher updated");};
+        deviceWatcher.Updated += (sender, info) => { };
 
-        deviceWatcher.Removed += (sender, info) => { Console.WriteLine("Watcher removed"); };
+        deviceWatcher.Removed += (sender, info) => { };
 
-        deviceWatcher.EnumerationCompleted += (sender, info) => { Console.WriteLine("Enumeration completed"); };
+        deviceWatcher.EnumerationCompleted += (sender, info) => { };
 
         
         // Start watcher and scan
@@ -94,10 +137,11 @@ public static class ReadContourData
         Task.Delay(ScanInterval * 1000).Wait();
 
         
-        // Handle watcher shutdown, if not called in callback. Should not happen.
+        // TODO: merge with check for device not found, and print message
+        // Handle watcher shutdown, if not called in callback / no glucose meter found
         if (!deviceWatcher.Status.Equals(DeviceWatcherStatus.Stopped))
         {
-            Console.WriteLine("DeviceWatcher not stopped. Stopping.");
+            Console.WriteLine("BLE device watcher stopping.");
             deviceWatcher.Stop();
         }
 
@@ -110,18 +154,19 @@ public static class ReadContourData
 
         // Read values from device, write to file
         var outputFileName = CreateFileName();
+        
+        // TODO: handle IO exceptions 
         File.Delete(outputFileName);
-        var outputWriter = new StreamWriter(outputFileName);
-        await outputWriter.WriteLineAsync("date_time,mmol_l,meal_ctx");
-        await ReadContourDevice(glucoseDeviceInformation, outputWriter);
-        outputWriter.Close();
+        
+        await ReadContourDevice(glucoseDeviceInformation, outputFileName);
+        
         Console.WriteLine("Wrote data to file '" + outputFileName + "'");
     }
 
 
     // ReSharper disable once UnusedMethodReturnValue.Local
     private static async Task<GattDeviceServicesResult> ReadContourDevice(DeviceInformation info,
-        StreamWriter outputWriter)
+        string outputFileName)
     {
         
         // Get device from ID
@@ -365,10 +410,19 @@ public static class ReadContourData
         //}
 
 
+        var outputWriter = new StreamWriter(outputFileName);
+
+        // TODO: evaluate header data correctness
+        // Write header
+        await outputWriter.WriteLineAsync("date_time,mmol_l,meal_ctx");
+        
         // Write all received records to file
         foreach (var record in Measurements.Values)
-            outputWriter.WriteLine(record.Item1?.ToString("yyyy-MM-dd HH:mm:ss") + ", " + record.Item2 +
-                                    (record.Item3 ? ", " + record.Item4 : ""));
+            await outputWriter.WriteLineAsync(record.Item1?.ToString("yyyy-MM-dd HH:mm:ss") + ", " + record.Item2 +
+                                              (record.Item3 ? ", " + record.Item4 : ""));
+
+        await outputWriter.FlushAsync();
+        outputWriter.Close();
 
         // TODO: check if result must be returned
         return result;
