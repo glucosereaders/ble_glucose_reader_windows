@@ -3,7 +3,7 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "read_contour_next_cs_app", "read_contour_next_cs_app\read_contour_next_cs_app.csproj", "{6702E8B9-4BA0-477F-AC3B-2DA9A33B134F}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "read_bt_glucose_meter_cs_app", "read_bt_glucose_meter_cs_app\read_bt_glucose_meter_cs_app.csproj", "{6702E8B9-4BA0-477F-AC3B-2DA9A33B134F}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

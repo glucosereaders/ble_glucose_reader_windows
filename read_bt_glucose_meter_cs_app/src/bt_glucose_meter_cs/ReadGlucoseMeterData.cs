@@ -1,17 +1,15 @@
-﻿using System.Runtime.InteropServices;
-using Windows.Devices.Bluetooth;
+﻿using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Devices.Enumeration;
-using Windows.Graphics.Printing;
 using Windows.Security.Cryptography;
 using Windows.Storage.Streams;
 
-namespace read_contour_next_cs_app.contour_next_cs;
+namespace read_bt_glucose_meter_cs_app.bt_glucose_meter_cs;
 
 // TODO: document Bluetooth specification references
 // TODO: declare BT specification IDs as const
 
-public static class ReadContourData
+public static class ReadGlucoseMeterData
 {
     // Interval in seconds to scan for device and to read data
     private const int ScanInterval = 10;
@@ -72,7 +70,8 @@ public static class ReadContourData
         // https://learn.microsoft.com/en-us/windows/uwp/devices-sensors/aep-service-class-ids
         //
         // Set up Advanced Query Syntax (AQS) filter using protocol ID for Bluetooth LE
-        // Bluetooth LE protocol ID: {bb7bb05e-5972-42b5-94fc-76eaa7084d49}
+        //
+        // Bluetooth LE protocol ID: bb7bb05e-5972-42b5-94fc-76eaa7084d49
         
         // ReSharper disable once InconsistentNaming
         const string aqsAllBluetoothLEDevices =
@@ -98,8 +97,7 @@ public static class ReadContourData
             
             var appearance = (ushort)info.Properties["System.Devices.Aep.Bluetooth.Le.Appearance"];
             var appearanceCategory = (ushort)info.Properties["System.Devices.Aep.Bluetooth.Le.Appearance.Category"];
-            var appearanceSubcategory =
-                (ushort)info.Properties["System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory"];
+            var appearanceSubcategory = (ushort)info.Properties["System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory"];
             
             // TODO: merge branches or remove check for Contour name -> make generic
             if (appearance is >= 1024 and <= 1087 || (appearanceCategory == 16 && appearanceSubcategory == 0))
@@ -122,9 +120,7 @@ public static class ReadContourData
 
         // set up default no-op callbacks
         deviceWatcher.Updated += (sender, info) => { };
-
         deviceWatcher.Removed += (sender, info) => { };
-
         deviceWatcher.EnumerationCompleted += (sender, info) => { };
 
         
@@ -165,8 +161,7 @@ public static class ReadContourData
 
 
     // ReSharper disable once UnusedMethodReturnValue.Local
-    private static async Task<GattDeviceServicesResult> ReadContourDevice(DeviceInformation info,
-        string outputFileName)
+    private static async Task<GattDeviceServicesResult> ReadContourDevice(DeviceInformation info, string outputFileName)
     {
         
         // Get device from ID
