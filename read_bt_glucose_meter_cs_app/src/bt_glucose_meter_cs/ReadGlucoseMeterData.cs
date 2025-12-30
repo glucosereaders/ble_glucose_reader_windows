@@ -108,13 +108,6 @@ public static class ReadGlucoseMeterData
                 Console.WriteLine("Name: " + info.Name + " , address: " +
                                   info.Properties["System.Devices.Aep.DeviceAddress"]);
             }
-            else if (info.Name.StartsWith("Contour"))
-            {
-                deviceWatcher.Stop();
-                glucoseDeviceInformation = info;
-                Console.WriteLine("Found device with name starting with 'Contour': " + info.Name + " , address: " +
-                                  info.Properties["System.Devices.Aep.DeviceAddress"]);
-            }
 
         };
 
@@ -145,6 +138,9 @@ public static class ReadGlucoseMeterData
         if (glucoseDeviceInformation == null)
         {
             Console.WriteLine("Couldn't find glucose meter device.");
+            Console.WriteLine("Turn on Bluetooth on your device.");
+            Console.WriteLine("If not discoverable, try turning on pairing");
+            Console.WriteLine("If you can pair with device manually in Windows Settings it should be discoverable");
             Environment.Exit(1);
         }
 
