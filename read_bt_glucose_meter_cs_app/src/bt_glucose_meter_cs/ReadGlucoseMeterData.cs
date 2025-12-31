@@ -6,8 +6,6 @@ using Windows.Storage.Streams;
 
 namespace read_bt_glucose_meter_cs_app.bt_glucose_meter_cs;
 
-// TODO: document Bluetooth specification references
-// TODO: declare allBT specification IDs as const
 // TODO: make scan and read interval a command-line argument
 // TODO: consider making output filename a command-line argument 
 
@@ -68,7 +66,7 @@ public static class ReadGlucoseMeterData
         DeviceInformation? glucoseDeviceInformation = null;
 
         // add callback handler for watcher
-        deviceWatcher.Added += (sender, info) =>
+        deviceWatcher.Added += (_, info) =>
         {
             // Appearance characteristic defined in Bluetooth Core spec chapter 12.2 APPEARANCE CHARACTERISTIC
             // Appearance values defined in Bluetooth Assigned Numbers spec chapter 2.6 Appearance Values
@@ -92,9 +90,9 @@ public static class ReadGlucoseMeterData
         };
 
         // set up default no-op callbacks
-        deviceWatcher.Updated += (sender, info) => { };
-        deviceWatcher.Removed += (sender, info) => { };
-        deviceWatcher.EnumerationCompleted += (sender, info) => { };
+        deviceWatcher.Updated += (_, _) => { };
+        deviceWatcher.Removed += (_, _) => { };
+        deviceWatcher.EnumerationCompleted += (_, _) => { };
 
         
         // Start watcher and scan
@@ -132,7 +130,7 @@ public static class ReadGlucoseMeterData
     }
 
 
-    private static async Task<GattDeviceServicesResult> ReadContourDevice(DeviceInformation info, string outputFileName)
+    private static async Task ReadContourDevice(DeviceInformation info, string outputFileName)
     {
         
         // Get device from ID
@@ -173,6 +171,9 @@ public static class ReadGlucoseMeterData
         
         // Find BT Glucose Service and characteristics
         //
+        // GATT specified in core specification:
+        // https://www.bluetooth.com/specifications/specs/core-specification-amended-4-2/
+        
         // Protocol requirements specified in:
         // https://www.bluetooth.com/specifications/specs/gls-1-0-1/
         //
@@ -239,7 +240,7 @@ public static class ReadGlucoseMeterData
                 }
             }
 
-
+        // Check that glucose service and characteristics are found
         if (!foundGlucoseService || recordAccessControlPointCharacteristic == null ||
             glucoseMeasurementCharacteristic == null || glucoseMeasurementContextCharacteristic == null)
         {
@@ -247,6 +248,9 @@ public static class ReadGlucoseMeterData
             Environment.Exit(1);
         }
 
+        
+        // TODO: test glucose feature characteristic
+        
         
         // Turn on indicate on record access control point 
         
@@ -263,7 +267,6 @@ public static class ReadGlucoseMeterData
 
 
         // Turn on notify on glucose measurement
-        
         writeresult =
             await glucoseMeasurementCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
                 GattClientCharacteristicConfigurationDescriptorValue.Notify);
@@ -275,7 +278,6 @@ public static class ReadGlucoseMeterData
 
         
         // Turn on notify on glucose measurement context
-        
         writeresult =
             await glucoseMeasurementContextCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
                 GattClientCharacteristicConfigurationDescriptorValue.Notify);
@@ -293,6 +295,7 @@ public static class ReadGlucoseMeterData
 
 
         // Request all records
+        // See 3.4.2 RACP Procedure Requirements
         // Send [1,1] to record access control point - op code: Report Stored Records, operator: All records 
         
         byte[] send = [1, 1];
@@ -312,7 +315,7 @@ public static class ReadGlucoseMeterData
 
         Console.WriteLine("Awaiting data from device. Waiting " + ScanInterval + " seconds");
 
-        // TODO: consider separate timeout
+        // TODO: consider separate timeout for receiving data
         Task.Delay(ScanInterval * 1000).Wait();
 
         // TODO: Check to see if turning off indicate and notify matters 
@@ -345,8 +348,6 @@ public static class ReadGlucoseMeterData
 
         await outputWriter.FlushAsync();
         outputWriter.Close();
-
-        return result;
     }
 
     private static async Task HandlePairing(BluetoothLEDevice bluetoothLeDevice)
@@ -389,12 +390,23 @@ public static class ReadGlucoseMeterData
         CryptographicBuffer.CopyToByteArray(args.CharacteristicValue, out var data);
 
         // Data defined in Glucose Service Bluetooth® Service Specification
+        // https://www.bluetooth.com/specifications/specs/glucose-service-1-0-1/
         // 3.2. Glucose Measurement Context
-        var flags = data[0]; // ignore flags byte, for now, see 3.2.1.1. Flags Field
-        var seqNo = data[1] | (data[2] << 8); // read seq no, see 3.1.1.2. Sequence Number Field
-        var mealCtxValue = data[3]; // assumes meal context present, for now, see 3.2.1.5. Meal Field 
+        
+        // ignore flags byte, for now, see 3.2.1.1. Flags Field
+        // var flags = data[0];
+        // TODO: check flag bit to determine context value type
+        
+        // Sequence number is 2 octets, little endian order
+        // See 3.1.1.2. Sequence Number Field and 1.6 Byte Transmission Order
+        // Convert to unsigned 16 bit integer
+        var seqNo = data[1] | (data[2] << 8); 
+        
+        // Assuming context value is the meal context, for now
+        // See 3.2.1.5. Meal Field 
+        var mealCtxValue = data[3]; 
 
-        // TODO: document offical specification of meal context values
+        // TODO: document official specification of meal context values
         var mealCtx = mealCtxValue switch
         {
             1 => "Preprandial",
@@ -405,15 +417,15 @@ public static class ReadGlucoseMeterData
             _ => "unknown"
         };
 
-        // update measurements with meal context
-        if (Measurements.ContainsKey(seqNo))
+        // update / replace measurement tuple with meal context value
+        if (Measurements.TryGetValue(seqNo, out var mvalue))
         {
-            var (timestamp, value, hasCtx, ctx) = Measurements[seqNo];
+            var (timestamp, value, _, _) = mvalue;
             Measurements[seqNo] = (timestamp, value, true, mealCtx);
         }
         else
         {
-            // add meal context if received before measurement data
+            // add new empty measurement tuple with meal context value if received before measurement data
             Measurements.Add(seqNo, (null, null, true, mealCtx));
         }
     }
@@ -434,17 +446,18 @@ public static class ReadGlucoseMeterData
     }
 
     
-    // TODO: 
+    // Handle receiving glucose measurement from device 
     private static void GlucoseMeasurementCharacteristic_ValueChanged(GattCharacteristic sender,
         GattValueChangedEventArgs args)
     {
         CryptographicBuffer.CopyToByteArray(args.CharacteristicValue, out var data);
-        //            Console.WriteLine("GlucoseMeasurementCharacteristic - Value changed: " + GetGlucoseMeasurement(data));
-        var (seqNo, timestamp, glucose, recordIncludesContextInformation) = ReadMeasurement(data);
-        if (Measurements.ContainsKey(seqNo))
+
+        var (seqNo, timestamp, glucose, recordIncludesContextInformation) = ConvertMeasurementRecord(data);
+        
+        if (Measurements.TryGetValue(seqNo, out var value))
         {
             // update if measurement meal context is received and stored before measurement
-            var (oldtimestamp, oldvalue, hasCtx, ctx) = Measurements[seqNo];
+            var (_, _, _, ctx) = value;
             Measurements[seqNo] = (timestamp, glucose, true, ctx);
         }
         else
@@ -454,62 +467,89 @@ public static class ReadGlucoseMeterData
         }
     }
 
-    // TODO: explain this or remove it
-    private static string GetGlucoseMeasurement(byte[] data)
-    {
-        var (seqNo, timestamp, glucose, recordIncludesContextInformation) = ReadMeasurement(data);
-
-        var flags = data[0];
-
-        var typeSample = data[14];
-        var type = typeSample >>> 4;
-        var sample = typeSample & 0x0F;
-
-        return flags + " | " + seqNo + " | " + timestamp.Year + "/" + timestamp.Month + "/" + timestamp.Day + " " +
-               timestamp.Hour + ":" + timestamp.Minute + ":" + timestamp.Second + " | " + glucose + " | " + typeSample +
-               " | " + type + " | " + sample + " | " + recordIncludesContextInformation;
-    }
-
-    // TODO: document method; clean up
+    
+    // Convert measurement data record to tuple
     private static (int seqNo, DateTime timestamp, float glucose, bool recordIncludesContextInformation)
-        ReadMeasurement(byte[] data)
+        ConvertMeasurementRecord(byte[] data)
     {
+        
+        // See 3.1 Glucose Measurement
+        
+        // Read flag octet
+        // See 3.1.1.1 Flags Field
         var flags = data[0];
 
         var timeOffsetFieldPresent = (flags & 1) == 1;
+        
+        // TODO: check Type-Sample
+        // See 3.1.1.5 Glucose Concentration Field and Type-Sample Location Field
         var glucoseConcentrationAndTypeSampleLocationPresent = (flags & 2) == 2;
+        // var typeSample = data[12]; // or data[14] if timeOffsetFieldPresent == true
+        // var type = typeSample >>> 4;
+        // var sample = typeSample & 0x0F;
+        
+        // TODO: check unit flag, for now assumes mmol/L
+        // See 3.1.1.5 Glucose Concentration Field and Type-Sample Location Field
         var glucoseConcentrationInUnitsOfMmolPerL = (flags & 4) == 4;
+        
+        // TODO: check glucose feature characteristic
+        // See 3.1.1.6 Sensor Status Annunciation Field and 3.3 Glucose Feature
         var sensorStatusAnnunciationFieldPresent = (flags & 8) == 8;
+        
+        // TODO: consider if this is redundant
         var recordIncludesContextInformation = (flags & 16) == 16;
-
+        
+        
+        // Sequence number is 2 octets, little endian order
+        // See 3.1.1.2. Sequence Number Field and 1.6 Byte Transmission Order
+        // Convert to unsigned 16 bit integer
         var seqNo = data[1] | (data[2] << 8);
-        var year = data[3] | (data[4] << 8);
+        
+        
+        // Read time stamp
+        // See 3.1.1.3 Base Time Field
+        var year = data[3] | (data[4] << 8); // 2 octets, little endian
         var month = data[5];
         var day = data[6];
         var hour = data[7];
         var minute = data[8];
         var second = data[9];
-        var timeOffset = 0;
-        if (timeOffsetFieldPresent) timeOffset = data[10] | (data[11] << 8);
-
-        var glucoseConsentration = -1.0f;
-        if (timeOffsetFieldPresent)
-            glucoseConsentration = ReadMedFloat16(data[13], data[12]);
-        else
-            glucoseConsentration = ReadMedFloat16(data[11], data[10]);
-
+        
         DateTime timestamp = new(year, month, day, hour, minute, second, DateTimeKind.Local);
 
-        if (timeOffsetFieldPresent) timestamp.AddMinutes(timeOffset);
-
-        return (seqNo, timestamp, glucoseConsentration, recordIncludesContextInformation);
+        if (timeOffsetFieldPresent)
+        {
+            var timeOffset = data[10] | (data[11] << 8);
+            timestamp = timestamp.AddMinutes(timeOffset);
+        }
+        
+        
+        // Read glucose concentration
+        // See 3.1.1.5 Glucose Concentration Field and Type-Sample Location Field
+        // Two octets are read using low endian order then converted from SFLOAT / MedFloat16 to float
+        float glucoseConcentration;
+        
+        glucoseConcentration = timeOffsetFieldPresent ? ConvertMedFloat16(data[13], data[12]) : ConvertMedFloat16(data[11], data[10]);
+        
+        return (seqNo, timestamp, glucoseConcentration, recordIncludesContextInformation);
     }
 
-    private static float ReadMedFloat16(byte hi, byte lo)
+    // Read SFLOAT / MedFloat16 to float
+    // See 3.1.1.5 Glucose Concentration Field and Type-Sample Location Field
+    //
+    // See ISO/IEEE Std. 11073-20601-2008:
+    // See A.2.10 Short floating point type (SFLOAT-Type) data type:
+    // "The 16-bit value contains a 4-bit exponent to base 10, followed by a 12-bit mantissa. Each is in twos-complement form"
+    // See F.7 Short floating point data structure – SFLOAT-Type
+    // and F.8 Expression of precision of floating point numbers
+    private static float ConvertMedFloat16(byte hi, byte lo)
     {
+        // Get exponent from hi byte, handling sign in conversion
         var exp = hi >>> 7 == 1 ? -(((byte)~hi >>> 4) + 1) : hi >>> 4;
+        // Get mantissa from lo + hi 4 bits
         var mantissa = lo | ((hi & 0x0F) << 8);
-        var val = (float)(mantissa * Math.Pow(10, exp + 3)); // appears to use mol/L - converted to mmol/L
+        // Convert to float, adjusting exponent, assumes value is in mol/L - converting to mmol/L
+        var val = (float)(mantissa * Math.Pow(10, exp + 3)); 
 
         return val;
     }
@@ -523,48 +563,47 @@ public static class ReadGlucoseMeterData
         args.Accept(pin);
     }
 
-    // Todo: 
-    private static string GlucoseFeatureString(byte[] data)
+    // TODO: To be considered used later
+    private static string GlucoseFeatureString(byte[]? data)
     {
         if (data is null || data.Length != 2) return "invalid";
 
-        var LowBatteryDetectionDuringMeasurementSupport = (data[0] & (1 << 0)) != 0;
-        var SensorMalfunctionDetectionSupport = (data[0] & (1 << 1)) != 0;
-        var SensorSampleSizeSupport = (data[0] & (1 << 2)) != 0;
-        var SensorStripInsertionErrorDetectionSupport = (data[0] & (1 << 3)) != 0;
-        var SensorStripTypeErrorDetectionSupport = (data[0] & (1 << 4)) != 0;
-        var SensorResultHighLowDetectionSupport = (data[0] & (1 << 5)) != 0;
-        var SensorTemperatureHighLowDetectionSupport = (data[0] & (1 << 6)) != 0;
-        var SensorReadInterruptDetectionSupport = (data[0] & (1 << 7)) != 0;
-        var GeneralDeviceFaultSupport = (data[1] & (1 << 0)) != 0;
-        var TimeFaultSupport = (data[1] & (1 << 1)) != 0;
-        var MultipleBondSupport = (data[1] & (1 << 2)) != 0;
-        var Reserved1 = (data[1] & (1 << 3)) != 0;
-        var Reserved2 = (data[1] & (1 << 4)) != 0;
-        var Reserved3 = (data[1] & (1 << 5)) != 0;
-        var Reserved4 = (data[1] & (1 << 6)) != 0;
-        var Reserved5 = (data[1] & (1 << 7)) != 0;
+        var lowBatteryDetectionDuringMeasurementSupport = (data[0] & (1 << 0)) != 0;
+        var sensorMalfunctionDetectionSupport = (data[0] & (1 << 1)) != 0;
+        var sensorSampleSizeSupport = (data[0] & (1 << 2)) != 0;
+        var sensorStripInsertionErrorDetectionSupport = (data[0] & (1 << 3)) != 0;
+        var sensorStripTypeErrorDetectionSupport = (data[0] & (1 << 4)) != 0;
+        var sensorResultHighLowDetectionSupport = (data[0] & (1 << 5)) != 0;
+        var sensorTemperatureHighLowDetectionSupport = (data[0] & (1 << 6)) != 0;
+        var sensorReadInterruptDetectionSupport = (data[0] & (1 << 7)) != 0;
+        var generalDeviceFaultSupport = (data[1] & (1 << 0)) != 0;
+        var timeFaultSupport = (data[1] & (1 << 1)) != 0;
+        var multipleBondSupport = (data[1] & (1 << 2)) != 0;
+        var reserved1 = (data[1] & (1 << 3)) != 0;
+        var reserved2 = (data[1] & (1 << 4)) != 0;
+        var reserved3 = (data[1] & (1 << 5)) != 0;
+        var reserved4 = (data[1] & (1 << 6)) != 0;
+        var reserved5 = (data[1] & (1 << 7)) != 0;
 
-        return "[" + LowBatteryDetectionDuringMeasurementSupport
-                   + "," + SensorMalfunctionDetectionSupport
-                   + "," + SensorSampleSizeSupport
-                   + "," + SensorStripInsertionErrorDetectionSupport
-                   + "," + SensorStripTypeErrorDetectionSupport
-                   + "," + SensorResultHighLowDetectionSupport
-                   + "," + SensorTemperatureHighLowDetectionSupport
-                   + "," + SensorReadInterruptDetectionSupport
-                   + "," + GeneralDeviceFaultSupport
-                   + "," + TimeFaultSupport
-                   + "," + MultipleBondSupport
-                   + "," + Reserved1
-                   + "," + Reserved2
-                   + "," + Reserved3
-                   + "," + Reserved4
-                   + "," + Reserved5
+        return "[" + lowBatteryDetectionDuringMeasurementSupport
+                   + "," + sensorMalfunctionDetectionSupport
+                   + "," + sensorSampleSizeSupport
+                   + "," + sensorStripInsertionErrorDetectionSupport
+                   + "," + sensorStripTypeErrorDetectionSupport
+                   + "," + sensorResultHighLowDetectionSupport
+                   + "," + sensorTemperatureHighLowDetectionSupport
+                   + "," + sensorReadInterruptDetectionSupport
+                   + "," + generalDeviceFaultSupport
+                   + "," + timeFaultSupport
+                   + "," + multipleBondSupport
+                   + "," + reserved1
+                   + "," + reserved2
+                   + "," + reserved3
+                   + "," + reserved4
+                   + "," + reserved5
                    + "]";
     }
-
-
+    
     private static string CreateFileName()
     {
         var currentDateTime = DateTime.Today;
