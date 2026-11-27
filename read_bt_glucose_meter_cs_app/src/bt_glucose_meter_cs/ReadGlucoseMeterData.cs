@@ -8,6 +8,7 @@ namespace read_bt_glucose_meter_cs_app.bt_glucose_meter_cs;
 
 // TODO: make scan and read interval a command-line argument
 // TODO: consider making output filename a command-line argument 
+// TODO: handle multiple devices and inactive devices
 
 public static class ReadGlucoseMeterData
 {
