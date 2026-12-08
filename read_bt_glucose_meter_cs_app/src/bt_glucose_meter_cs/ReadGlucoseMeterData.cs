@@ -14,23 +14,20 @@ namespace read_bt_glucose_meter_cs_app.bt_glucose_meter_cs;
 
 public static class ReadGlucoseMeterData
 {
-    private static int _scanInterval = 30;
+    private static int _scanInterval = 10;
+    private static int _readInterval = 30;
     private static string _providedDeviceLocalName = "";
 
-    private const string glucoseServiceUuid = "00001808-0000-1000-8000-00805f9b34fb";
-    const string recordAccessControlPointCharacteristicUuid = "00002a52-0000-1000-8000-00805f9b34fb";
-    const string glucoseMeasurementCharacteristicUuid = "00002a18-0000-1000-8000-00805f9b34fb";
-    const string glucoseMeasurementContextCharacteristicUuid = "00002a34-0000-1000-8000-00805f9b34fb";
+    private static readonly Guid GlucoseServiceGuid = BluetoothUuidHelper.FromShortId(0x1808);
 
+    private static readonly Guid RecordAccessControlPointCharacteristicGuid = BluetoothUuidHelper.FromShortId(0x2a52);
+    private static readonly Guid GlucoseMeasurementCharacteristicGuid = BluetoothUuidHelper.FromShortId(0x2a18);
+    private static readonly Guid GlucoseMeasurementContextCharacteristicGuid = BluetoothUuidHelper.FromShortId(0x2a34);
 
-    
-
-    private static readonly Guid GlucoseServiceUuid = BluetoothUuidHelper.FromShortId(0x1808);
-    private static readonly Guid CtsCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2a2b);
 
     // Data structure to hold all read measurements from device
     private static readonly Dictionary<int, (DateTime?, float?, bool, string?)>
-        Measurements = []; // seqno, (timestamp, measurement, hasMealCtx, mealCtx)
+        Measurements = []; // <seqno, (timestamp, measurement, hasMealCtx, mealCtx)>
 
 
     public static async Task Main(string[] args)
@@ -51,36 +48,53 @@ public static class ReadGlucoseMeterData
                 _providedDeviceLocalName = arg["--name=".Length..];
                 //Console.WriteLine($"Arg: Device Local Name: {_deviceLocalName}");
             }
+            else if (arg.StartsWith("--readInterval="))
+            {
+                _readInterval = int.Parse(arg["--readInterval=".Length..]);
+                //Console.WriteLine($"Arg: Scan Interval: { _readInterval}");
+            }
         }
 
         var tcs = new TaskCompletionSource<bool>();
 
 
         // create ble advertisement watcher
+        var adapter = await BluetoothAdapter.GetDefaultAsync();
+
         var advertisementWatcher = new BluetoothLEAdvertisementWatcher()
         {
             ScanningMode = BluetoothLEScanningMode.Active
         };
+
+        if (adapter != null && adapter.IsExtendedAdvertisingSupported)
+        {
+            advertisementWatcher.AllowExtendedAdvertisements = true;
+        }
 
 
         var foundNamedDevice = false;
         var devices = new Dictionary<ulong, string>();
 
 
-        advertisementWatcher.Received += (_, advert) =>
+        advertisementWatcher.Received += async (_, advert) =>
         {
             var isScannable = advert.IsScannable;
             var isConnectable = advert.IsConnectable;
 
-            if (advert.Advertisement.ServiceUuids.Contains(GlucoseServiceUuid))
+            // Add devices with Glucose Service
+            if (advert.Advertisement.ServiceUuids.Contains(GlucoseServiceGuid))
             {
+                // Skip devices found previously
                 if (devices.ContainsKey(advert.BluetoothAddress))
                 {
                     // Console.WriteLine("Found existing Glucose Service device");
                     return;
                 }
 
-                if (advert.AdvertisementType == BluetoothLEAdvertisementType.ConnectableUndirected)
+                // Expect connectable advertising type
+                if (advert.AdvertisementType is BluetoothLEAdvertisementType.ConnectableUndirected
+                    or BluetoothLEAdvertisementType.ConnectableDirected
+                    or BluetoothLEAdvertisementType.Extended)
                 {
                     Console.WriteLine("Found Glucose Service device");
 
@@ -90,12 +104,13 @@ public static class ReadGlucoseMeterData
                     Console.WriteLine($"IsScannable: {isScannable}");
                     Console.WriteLine($"IsConnectable: {isConnectable}");
 
-                    if (!isScannable || !isConnectable)
+                    if (!isConnectable)
                     {
-                        Console.WriteLine("Found non-scannable or non-connectable Glucose Service device");
+                        // Should never happen
+                        await Console.Error.WriteLineAsync("Found non-connectable Glucose Service device");
                         return;
                     }
-                    
+
                     // Expecting scan response to set local name
                     // however, valid local name may be set already here 
                     devices.Add(advert.BluetoothAddress, advert.Advertisement.LocalName);
@@ -106,20 +121,21 @@ public static class ReadGlucoseMeterData
                                       advert.AdvertisementType);
                 }
             }
+            // Handle scan response
             else if (devices.ContainsKey(advert.BluetoothAddress))
             {
                 if (advert.AdvertisementType == BluetoothLEAdvertisementType.ScanResponse)
                 {
-                    
                     // Skip empty scan response
                     if (advert.Advertisement.LocalName == "") return;
-                    
+
                     // Skip repeating scan response
                     if (devices[advert.BluetoothAddress] == advert.Advertisement.LocalName) return;
-                    
+
                     // Skip devices that are not scannable nor connectable - likely an error state
                     if (!isScannable || !isConnectable)
                     {
+                        // Should never happen
                         Console.WriteLine("Found non-scannable or non-connectable Glucose Service device");
                         return;
                     }
@@ -133,7 +149,6 @@ public static class ReadGlucoseMeterData
                     Console.WriteLine($"IsConnectable: {isConnectable}");
 
 
-                    
                     // Set local name
                     devices[advert.BluetoothAddress] = advert.Advertisement.LocalName;
 
@@ -163,7 +178,8 @@ public static class ReadGlucoseMeterData
 
         await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(_scanInterval)));
 
-        if (!foundNamedDevice) {
+        if (!foundNamedDevice)
+        {
             if (devices.Count > 0)
             {
                 Console.WriteLine("Found Glucose Service devices");
@@ -179,7 +195,7 @@ public static class ReadGlucoseMeterData
                 {
                     if (numSelected <= 0 || numSelected > devices.Count)
                     {
-                        Console.WriteLine("Invalid number provided");
+                        await Console.Error.WriteLineAsync("Invalid number provided");
                     }
                     else
                     {
@@ -189,12 +205,12 @@ public static class ReadGlucoseMeterData
                 }
                 else
                 {
-                    Console.WriteLine("Invalid number provided");
+                    await Console.Error.WriteLineAsync("Invalid number provided");
                 }
             }
             else
             {
-                Console.WriteLine("No glucose service devices found");
+                await Console.Error.WriteLineAsync("No glucose service devices found");
                 return;
             }
         }
@@ -206,97 +222,22 @@ public static class ReadGlucoseMeterData
             advertisementWatcher.Stop();
         }
 
-        Console.WriteLine("Selected device: " + selectedDeviceBluetoothAddress + ", name: " + devices[selectedDeviceBluetoothAddress]);
-        
-        
+        Console.WriteLine("Selected device: " + selectedDeviceBluetoothAddress + ", name: " +
+                          devices[selectedDeviceBluetoothAddress]);
+
+
         if (selectedDeviceBluetoothAddress != 0)
         {
-            string _outputFileName = CreateFileName(devices[selectedDeviceBluetoothAddress]);
+            var outputFileName = CreateFileName(devices[selectedDeviceBluetoothAddress]);
             Console.WriteLine("Connecting to Glucose Service device '" + _providedDeviceLocalName + "'");
-            await ReadGlucoseServiceDevice(selectedDeviceBluetoothAddress, _outputFileName);
-            Console.WriteLine("Wrote data to file '" + _outputFileName + "'");
+            await ReadGlucoseServiceDevice(selectedDeviceBluetoothAddress, outputFileName);
+            Console.WriteLine("Wrote data to file '" + outputFileName + "'");
         }
-
-        
-        // Read values from device, write to file
-        //var outputFileName = CreateFileName();
-
-        // TODO: handle IO exceptions 
-        //File.Delete(outputFileName);
-
-        //Console.WriteLine("Wrote data to file '" + outputFileName + "'");
-    }
-
-
-    private static void ConnectAndReadDevice(ulong bluetoothAddress)
-    {
-        var connectedDevice = BluetoothLEDevice.FromBluetoothAddressAsync(bluetoothAddress).GetAwaiter().GetResult();
-
-        if (connectedDevice == null)
+        else
         {
-            Console.WriteLine("Failed to connect to device.");
-            return;
+            // Bug. Should never happen
+            await Console.Error.WriteLineAsync("Bug? No glucose service devices found");
         }
-
-        ReadDeviceName(connectedDevice);
-        ReadAppearance(connectedDevice);
-        ReadDeviceInformation(connectedDevice);
-        ReadGatt(connectedDevice);
-
-
-        var servicesResult = connectedDevice
-            .GetGattServicesForUuidAsync(GlucoseServiceUuid, BluetoothCacheMode.Uncached)
-            .GetAwaiter().GetResult();
-        if (servicesResult.Status != GattCommunicationStatus.Success || servicesResult.Services.Count == 0)
-        {
-            Console.WriteLine("Current Time Service not found on device.");
-            return;
-        }
-
-        var service = servicesResult.Services[0];
-        var charsResult = service.GetCharacteristicsForUuidAsync(CtsCharacteristicUuid).GetAwaiter().GetResult();
-        if (charsResult.Status != GattCommunicationStatus.Success || charsResult.Characteristics.Count == 0)
-        {
-            Console.WriteLine("Current Time Characteristic not found.");
-            return;
-        }
-
-        // Console.WriteLine("Found Current Time Characteristic");
-
-        var timeCharacteristic = charsResult.Characteristics[0];
-
-        PrintCharacteristicFlags(timeCharacteristic);
-
-
-        var readResult = timeCharacteristic.ReadValueAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
-
-        // if (readResult.Status == GattCommunicationStatus.Success)
-        // {
-        //     // Console.WriteLine("Value read length: " + readResult.Value.Length);
-        //     var updatedTime = ParseCurrentTime(readResult.Value);
-        //     Console.WriteLine($"Current Time read: {updatedTime:yyyy-MM-dd HH:mm:ss.fff}");
-        // }
-        //
-        //
-        //
-        //
-        //
-        // timeCharacteristic.ValueChanged += timeCharacteristic_ValueChanged;
-
-        var status = timeCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
-            GattClientCharacteristicConfigurationDescriptorValue.Notify).GetAwaiter().GetResult();
-
-        Console.WriteLine($"Current Time write notity: {status}");
-
-        Task.Delay(TimeSpan.FromSeconds(120)).GetAwaiter().GetResult();
-
-        status = timeCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
-            GattClientCharacteristicConfigurationDescriptorValue.None).GetAwaiter().GetResult();
-
-        Console.WriteLine($"Current Time write none: {status}");
-
-
-        connectedDevice.Dispose();
     }
 
 
@@ -306,16 +247,9 @@ public static class ReadGlucoseMeterData
 
         if (connectedDevice == null)
         {
-            Console.WriteLine("Failed to connect to device.");
+            await Console.Error.WriteLineAsync("Failed to connect to device.");
             return;
         }
-
-
-        ReadDeviceName(connectedDevice);
-        ReadAppearance(connectedDevice);
-        ReadDeviceInformation(connectedDevice);
-        //ReadSpecial(connectedDevice, "00000000-0002-11e2-9e96-0800200c9a66", "00001021-0002-11e2-9e96-0800200c9a66");
-        ReadGatt(connectedDevice);
 
 
         // Request access to device
@@ -323,98 +257,94 @@ public static class ReadGlucoseMeterData
 
         if (deviceAccessStatus != DeviceAccessStatus.Allowed)
         {
-            Console.WriteLine("Failed to access device. Status: " + deviceAccessStatus);
-            Environment.Exit(1);
+            await Console.Error.WriteLineAsync("Failed to access device. Status: " + deviceAccessStatus);
+            return;
         }
 
         // Pair device, if not already paired
         await HandlePairing(connectedDevice);
 
 
-        // Get GATT services in uncached mode
-        var result = await connectedDevice.GetGattServicesAsync(BluetoothCacheMode.Uncached);
-
-        if (result.Status != GattCommunicationStatus.Success)
-        {
-            Console.WriteLine("Failed to communicate with device");
-            Console.WriteLine("Status: " + result.Status);
-            Environment.Exit(1);
-        }
+        ReadDeviceName(connectedDevice);
+        ReadAppearance(connectedDevice);
+        ReadDeviceInformation(connectedDevice);
+        ReadSpecial(connectedDevice, "00000000-0002-11e2-9e96-0800200c9a66", "00001021-0002-11e2-9e96-0800200c9a66");
+        ReadGatt(connectedDevice);
 
 
         // Find BT Glucose Service and characteristics
-        //
+
         // GATT specified in core specification:
         // https://www.bluetooth.com/specifications/specs/core-specification-amended-4-2/
 
         // Protocol requirements specified in:
         // https://www.bluetooth.com/specifications/specs/gls-1-0-1/
-        //
+
         // UUIDs specified in:
         // https://www.bluetooth.com/specifications/assigned-numbers/
 
 
-        GattCharacteristic? recordAccessControlPointCharacteristic = null;
-        GattCharacteristic? glucoseMeasurementCharacteristic = null;
-        GattCharacteristic? glucoseMeasurementContextCharacteristic = null;
+        // Get Glucose Service
+        var servicesResult = await connectedDevice
+            .GetGattServicesForUuidAsync(GlucoseServiceGuid, BluetoothCacheMode.Uncached);
 
-        var foundGlucoseService = false;
-        foreach (var service in result.Services)
-            if (service.Uuid.ToString().Equals(glucoseServiceUuid))
-            {
-                Console.WriteLine("Found glucose service");
-                foundGlucoseService = true;
-
-                // Request access
-                var serviceAccessStatus = await service.RequestAccessAsync();
-
-                if (serviceAccessStatus != DeviceAccessStatus.Allowed)
-                {
-                    Console.WriteLine("Failed to access service. Status: " + serviceAccessStatus);
-                    Environment.Exit(1);
-                }
-
-                // Open service
-                var gattOpenStatus = await service.OpenAsync(GattSharingMode.SharedReadOnly);
-
-                if (gattOpenStatus != GattOpenStatus.Success && gattOpenStatus != GattOpenStatus.AlreadyOpened)
-                {
-                    Console.WriteLine("Failed to open service. Status: " + gattOpenStatus);
-                    Environment.Exit(1);
-                }
-
-                // Read available characteristics
-                var characteristicsResult = await service.GetCharacteristicsAsync(BluetoothCacheMode.Uncached);
-
-                if (characteristicsResult.Status != GattCommunicationStatus.Success)
-                {
-                    Console.WriteLine("Failed to acquire characteristics. Status: " + characteristicsResult.Status);
-                    Environment.Exit(1);
-                }
-
-                foreach (var characteristic in characteristicsResult.Characteristics)
-                {
-                    switch (characteristic.Uuid.ToString())
-                    {
-                        case recordAccessControlPointCharacteristicUuid:
-                            recordAccessControlPointCharacteristic = characteristic;
-                            break;
-                        case glucoseMeasurementCharacteristicUuid:
-                            glucoseMeasurementCharacteristic = characteristic;
-                            break;
-                        case glucoseMeasurementContextCharacteristicUuid:
-                            glucoseMeasurementContextCharacteristic = characteristic;
-                            break;
-                    }
-                }
-            }
-
-        // Check that glucose service and characteristics are found
-        if (!foundGlucoseService || recordAccessControlPointCharacteristic == null ||
-            glucoseMeasurementCharacteristic == null)
+        if (servicesResult.Status != GattCommunicationStatus.Success || servicesResult.Services.Count != 1)
         {
-            Console.WriteLine("Failed to find glucose service and/or characteristics");
-            Environment.Exit(1);
+            await Console.Error.WriteLineAsync("Generic Access Service not found on device.");
+            return;
+        }
+
+        Console.WriteLine("Found glucose service");
+
+        // Get GATT service in uncached mode
+        var glucoseService = servicesResult.Services[0];
+
+        // Request access
+        var serviceAccessStatus = await glucoseService.RequestAccessAsync();
+
+        if (serviceAccessStatus != DeviceAccessStatus.Allowed)
+        {
+            await Console.Error.WriteLineAsync("Failed to access service. Status: " + serviceAccessStatus);
+            return;
+        }
+
+        // Open service
+        var gattOpenStatus = await glucoseService.OpenAsync(GattSharingMode.SharedReadOnly);
+
+        if (gattOpenStatus != GattOpenStatus.Success && gattOpenStatus != GattOpenStatus.AlreadyOpened)
+        {
+            await Console.Error.WriteLineAsync("Failed to open service. Status: " + gattOpenStatus);
+            return;
+        }
+
+        // Get service characteristics in uncached mode
+        var recordAccessControlPointCharacteristic =
+            await glucoseService.GetCharacteristicsForUuidAsync(RecordAccessControlPointCharacteristicGuid,
+                BluetoothCacheMode.Uncached);
+        if (recordAccessControlPointCharacteristic.Status != GattCommunicationStatus.Success ||
+            recordAccessControlPointCharacteristic.Characteristics.Count == 0)
+        {
+            await Console.Error.WriteLineAsync("Record Access Control Point Characteristic not found.");
+            return;
+        }
+
+        var glucoseMeasurementCharacteristic =
+            await glucoseService.GetCharacteristicsForUuidAsync(GlucoseMeasurementCharacteristicGuid,
+                BluetoothCacheMode.Uncached);
+        if (glucoseMeasurementCharacteristic.Status != GattCommunicationStatus.Success ||
+            glucoseMeasurementCharacteristic.Characteristics.Count == 0)
+        {
+            await Console.Error.WriteLineAsync("Glucose Measurement Characteristic not found.");
+            return;
+        }
+
+        var glucoseMeasurementContextCharacteristic =
+            await glucoseService.GetCharacteristicsForUuidAsync(GlucoseMeasurementContextCharacteristicGuid,
+                BluetoothCacheMode.Uncached);
+        if (glucoseMeasurementContextCharacteristic.Status != GattCommunicationStatus.Success ||
+            glucoseMeasurementContextCharacteristic.Characteristics.Count == 0)
+        {
+            Console.WriteLine("Glucose Measurement Context Characteristic not found.");
         }
 
 
@@ -425,48 +355,54 @@ public static class ReadGlucoseMeterData
 
         // Device must be paired or an exception is thrown here
         var writeresult =
-            await recordAccessControlPointCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue.Indicate);
+            await recordAccessControlPointCharacteristic.Characteristics[0]
+                .WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue.Indicate);
 
         if (writeresult != GattCommunicationStatus.Success)
         {
-            Console.WriteLine(
+            await Console.Error.WriteLineAsync(
                 "Bad ClientCharacteristicConfigurationDescriptor write - RecordAccessControlPointCharacteristic");
-            Environment.Exit(1);
+            return;
         }
 
 
         // Turn on notify on glucose measurement
         writeresult =
-            await glucoseMeasurementCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue.Notify);
+            await glucoseMeasurementCharacteristic.Characteristics[0]
+                .WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue.Notify);
         if (writeresult != GattCommunicationStatus.Success)
         {
-            Console.WriteLine(
+            await Console.Error.WriteLineAsync(
                 "Bad ClientCharacteristicConfigurationDescriptor write - GlucoseMeasurementCharacteristic");
-            Environment.Exit(1);
+            return;
         }
 
-        if (glucoseMeasurementContextCharacteristic != null)
-        {
-            // Turn on notify on glucose measurement context
-            writeresult =
-                await glucoseMeasurementContextCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
+
+        // Turn on notify on glucose measurement context
+        writeresult =
+            await glucoseMeasurementContextCharacteristic.Characteristics[0]
+                .WriteClientCharacteristicConfigurationDescriptorAsync(
                     GattClientCharacteristicConfigurationDescriptorValue.Notify);
-            if (writeresult != GattCommunicationStatus.Success)
-            {
-                Console.WriteLine(
-                    "Bad ClientCharacteristicConfigurationDescriptor write - GlucoseMeasurementContextCharacteristic");
-                Environment.Exit(1);
-            }
+        if (writeresult != GattCommunicationStatus.Success)
+        {
+            await Console.Error.WriteLineAsync(
+                "Bad ClientCharacteristicConfigurationDescriptor write - GlucoseMeasurementContextCharacteristic");
+            return;
         }
+
 
         // Add callback handlers
-        glucoseMeasurementCharacteristic.ValueChanged += GlucoseMeasurementCharacteristic_ValueChanged;
-        recordAccessControlPointCharacteristic.ValueChanged += RecordAccessControlPointCharacteristic_ValueChanged;
-        if (glucoseMeasurementContextCharacteristic != null)
+        glucoseMeasurementCharacteristic.Characteristics[0].ValueChanged +=
+            GlucoseMeasurementCharacteristic_ValueChanged;
+
+        recordAccessControlPointCharacteristic.Characteristics[0].ValueChanged +=
+            RecordAccessControlPointCharacteristic_ValueChanged;
+
+        if (glucoseMeasurementContextCharacteristic.Characteristics.Count != 0)
         {
-            glucoseMeasurementContextCharacteristic.ValueChanged +=
+            glucoseMeasurementContextCharacteristic.Characteristics[0].ValueChanged +=
                 GlucoseMeasurementContextCharacteristic_ValueChanged;
         }
 
@@ -479,46 +415,59 @@ public static class ReadGlucoseMeterData
         writer.WriteBytes(send);
 
         var gattWriteResult =
-            await recordAccessControlPointCharacteristic.WriteValueWithResultAsync(writer.DetachBuffer(),
+            await recordAccessControlPointCharacteristic.Characteristics[0].WriteValueWithResultAsync(
+                writer.DetachBuffer(),
                 GattWriteOption.WriteWithResponse);
 
         if (gattWriteResult.Status != GattCommunicationStatus.Success)
         {
-            Console.WriteLine(
+            await Console.Error.WriteLineAsync(
                 "Failed write request to RecordAccessControlPointCharacteristic. Failure to request data from device / characteristic.");
-            Environment.Exit(1);
+            return;
         }
 
-        Console.WriteLine("Awaiting data from device. Waiting " + _scanInterval + " seconds");
+        Console.WriteLine("Awaiting data from device. Waiting " + _readInterval + " seconds");
+        var tcs = new TaskCompletionSource<bool>();
 
-        // TODO: consider separate timeout for receiving data
-        Task.Delay(_scanInterval * 1000).Wait();
+        await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(_readInterval)));
 
         // TODO: Check to see if turning off indicate and notify matters 
         // Clean-up
+
         // Turn off indicate on record access control point
-        await recordAccessControlPointCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
-            GattClientCharacteristicConfigurationDescriptorValue.None);
+        await recordAccessControlPointCharacteristic.Characteristics[0]
+            .WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue.None);
 
         // Turn off notify on glucose measurement
-        await glucoseMeasurementCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
+        await glucoseMeasurementCharacteristic.Characteristics[0].WriteClientCharacteristicConfigurationDescriptorAsync(
             GattClientCharacteristicConfigurationDescriptorValue.None);
 
         // Turn off notify on glucose measurement context
-        if (glucoseMeasurementContextCharacteristic != null)
+        if (glucoseMeasurementContextCharacteristic.Characteristics.Count != 0)
         {
-            await glucoseMeasurementContextCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue.None);
+            await glucoseMeasurementContextCharacteristic.Characteristics[0]
+                .WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue.None);
         }
 
-
         // Write results to file
+        await WriteMeasurementsToFile(outputFileName);
+
+        connectedDevice.Dispose();
+    }
+
+    private static async Task WriteMeasurementsToFile(string outputFileName)
+    {
+        File.Delete(outputFileName);
 
         var outputWriter = new StreamWriter(outputFileName);
 
         // TODO: evaluate header data correctness
         // Write header
         await outputWriter.WriteLineAsync("date_time,mmol_l,meal_ctx");
+
+        // TODO: handle unit conversion
 
         // Write all received records to file
         foreach (var record in Measurements.Values)
@@ -567,7 +516,7 @@ public static class ReadGlucoseMeterData
         GattValueChangedEventArgs args)
     {
         //Console.WriteLine("GlucoseMeasurementContextCharacteristic_ValueChanged");
-        
+
         // TODO: find alternative to CryptographicBuffer.CopyToByteArray
         CryptographicBuffer.CopyToByteArray(args.CharacteristicValue, out var data);
 
@@ -790,7 +739,8 @@ public static class ReadGlucoseMeterData
     private static string CreateFileName(string deviceName)
     {
         var currentDateTime = DateTime.Today;
-        return (deviceName != "" ? deviceName : "glucose_data") + "_" + currentDateTime.Year + "-" + currentDateTime.Month + "-" + currentDateTime.Day +
+        return (deviceName != "" ? deviceName : "glucose_data") + "_" + currentDateTime.Year + "-" +
+               currentDateTime.Month + "-" + currentDateTime.Day +
                ".csv";
     }
 
