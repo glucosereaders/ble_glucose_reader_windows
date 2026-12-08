@@ -30,6 +30,10 @@ public static class ReadGlucoseMeterData
         Measurements = []; // <seqno, (timestamp, measurement, hasMealCtx, mealCtx)>
 
 
+    private static TaskCompletionSource<bool> scanComplete = new TaskCompletionSource<bool>();
+    private static TaskCompletionSource<bool> readComplete = new TaskCompletionSource<bool>();
+    
+    
     public static async Task Main(string[] args)
     {
         ulong selectedDeviceBluetoothAddress = 0;
@@ -54,14 +58,13 @@ public static class ReadGlucoseMeterData
                 //Console.WriteLine($"Arg: Scan Interval: { _readInterval}");
             }
         }
-
-        var tcs = new TaskCompletionSource<bool>();
+        
 
 
         // create ble advertisement watcher
         var adapter = await BluetoothAdapter.GetDefaultAsync();
 
-        var advertisementWatcher = new BluetoothLEAdvertisementWatcher()
+        var advertisementWatcher = new BluetoothLEAdvertisementWatcher
         {
             ScanningMode = BluetoothLEScanningMode.Active
         };
@@ -160,8 +163,8 @@ public static class ReadGlucoseMeterData
 
                     foundNamedDevice = true;
                     selectedDeviceBluetoothAddress = advert.BluetoothAddress;
-
-                    tcs.TrySetResult(true);
+                        
+                    scanComplete.TrySetResult(true);
                 }
                 else
                 {
@@ -176,7 +179,7 @@ public static class ReadGlucoseMeterData
         Console.WriteLine("Scanning for BLE Glucose Service devices for up to " + _scanInterval + " seconds");
         advertisementWatcher.Start();
 
-        await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(_scanInterval)));
+        await Task.WhenAny(scanComplete.Task, Task.Delay(TimeSpan.FromSeconds(_scanInterval)));
 
         if (!foundNamedDevice)
         {
@@ -265,11 +268,11 @@ public static class ReadGlucoseMeterData
         await HandlePairing(connectedDevice);
 
 
-        ReadDeviceName(connectedDevice);
-        ReadAppearance(connectedDevice);
-        ReadDeviceInformation(connectedDevice);
-        ReadSpecial(connectedDevice, "00000000-0002-11e2-9e96-0800200c9a66", "00001021-0002-11e2-9e96-0800200c9a66");
-        ReadGatt(connectedDevice);
+        // ReadDeviceName(connectedDevice);
+        // ReadAppearance(connectedDevice);
+        // ReadDeviceInformation(connectedDevice);
+        // ReadSpecial(connectedDevice, "00000000-0002-11e2-9e96-0800200c9a66", "00001021-0002-11e2-9e96-0800200c9a66");
+        // ReadGatt(connectedDevice);
 
 
         // Find BT Glucose Service and characteristics
@@ -381,17 +384,19 @@ public static class ReadGlucoseMeterData
 
 
         // Turn on notify on glucose measurement context
-        writeresult =
-            await glucoseMeasurementContextCharacteristic.Characteristics[0]
-                .WriteClientCharacteristicConfigurationDescriptorAsync(
-                    GattClientCharacteristicConfigurationDescriptorValue.Notify);
-        if (writeresult != GattCommunicationStatus.Success)
+        if (glucoseMeasurementContextCharacteristic.Characteristics.Count != 0)
         {
-            await Console.Error.WriteLineAsync(
-                "Bad ClientCharacteristicConfigurationDescriptor write - GlucoseMeasurementContextCharacteristic");
-            return;
+            writeresult =
+                await glucoseMeasurementContextCharacteristic.Characteristics[0]
+                    .WriteClientCharacteristicConfigurationDescriptorAsync(
+                        GattClientCharacteristicConfigurationDescriptorValue.Notify);
+            if (writeresult != GattCommunicationStatus.Success)
+            {
+                await Console.Error.WriteLineAsync(
+                    "Bad ClientCharacteristicConfigurationDescriptor write - GlucoseMeasurementContextCharacteristic");
+                return;
+            }
         }
-
 
         // Add callback handlers
         glucoseMeasurementCharacteristic.Characteristics[0].ValueChanged +=
@@ -427,9 +432,8 @@ public static class ReadGlucoseMeterData
         }
 
         Console.WriteLine("Awaiting data from device. Waiting " + _readInterval + " seconds");
-        var tcs = new TaskCompletionSource<bool>();
 
-        await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(_readInterval)));
+        await Task.WhenAny(readComplete.Task, Task.Delay(TimeSpan.FromSeconds(_readInterval)));
 
         // TODO: Check to see if turning off indicate and notify matters 
         // Clean-up
@@ -573,7 +577,9 @@ public static class ReadGlucoseMeterData
 
         // Verify response
         if (data[0] != 6 && data[1] != 0 && data[2] != 1 && data[3] != 1)
-            Console.WriteLine("Unexpected response from RecordAccessControlPoint: " + BitConverter.ToString(data));
+            Console.Error.WriteLine("Unexpected response from RecordAccessControlPoint: " + BitConverter.ToString(data));
+
+        readComplete.TrySetResult(true);
     }
 
 
@@ -800,7 +806,7 @@ public static class ReadGlucoseMeterData
 
     private static void ReadGatt(BluetoothLEDevice connectedDevice)
     {
-        GattDeviceServicesResult gattDeviceServicesResult =
+        var gattDeviceServicesResult =
             connectedDevice.GetGattServicesAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
         if (gattDeviceServicesResult.Status != GattCommunicationStatus.Success)
         {
@@ -809,29 +815,29 @@ public static class ReadGlucoseMeterData
         }
 
 
-        foreach (GattDeviceService gattDeviceService in gattDeviceServicesResult.Services)
+        foreach (var gattDeviceService in gattDeviceServicesResult.Services)
         {
             Console.WriteLine($"Service UUID: {gattDeviceService.Uuid}");
 
             // Discover characteristics for each service
-            GattCharacteristicsResult gattCharacteristicsResult = gattDeviceService
+            var gattCharacteristicsResult = gattDeviceService
                 .GetCharacteristicsAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
-            if (gattCharacteristicsResult.Status == GattCommunicationStatus.Success)
+            
+            if (gattCharacteristicsResult.Status != GattCommunicationStatus.Success) continue;
+            
+            foreach (var gattCharacteristic in gattCharacteristicsResult.Characteristics)
             {
-                foreach (GattCharacteristic gattCharacteristic in gattCharacteristicsResult.Characteristics)
-                {
-                    Console.WriteLine($"  ├─ Characteristic UUID: {gattCharacteristic.Uuid}");
-                    Console.WriteLine($"  │  Properties: {gattCharacteristic.CharacteristicProperties}");
+                Console.WriteLine($"  ├─ Characteristic UUID: {gattCharacteristic.Uuid}");
+                Console.WriteLine($"  │  Properties: {gattCharacteristic.CharacteristicProperties}");
 
-                    GattDescriptorsResult descResult =
-                        gattCharacteristic.GetDescriptorsAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
-                    if (descResult.Status == GattCommunicationStatus.Success)
-                    {
-                        foreach (GattDescriptor descriptor in descResult.Descriptors)
-                        {
-                            Console.WriteLine($"  │    └─ Descriptor UUID: {descriptor.Uuid}");
-                        }
-                    }
+                var descResult =
+                    gattCharacteristic.GetDescriptorsAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
+                    
+                if (descResult.Status != GattCommunicationStatus.Success) continue;
+                    
+                foreach (var descriptor in descResult.Descriptors)
+                {
+                    Console.WriteLine($"  │    └─ Descriptor UUID: {descriptor.Uuid}");
                 }
             }
         }
@@ -840,8 +846,8 @@ public static class ReadGlucoseMeterData
 
     private static void ReadDeviceName(BluetoothLEDevice connectedDevice)
     {
-        Guid genericAccessServiceUuid = new Guid("00001800-0000-1000-8000-00805f9b34fb");
-        Guid deviceNameCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A00);
+        var genericAccessServiceUuid = new Guid("00001800-0000-1000-8000-00805f9b34fb");
+        var deviceNameCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A00);
 
         Console.WriteLine("Reading Device Name Characteristic: " + deviceNameCharacteristicUuid);
 
@@ -870,23 +876,21 @@ public static class ReadGlucoseMeterData
 
         var readResult = deviceNameCharacteristic.ReadValueAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
 
-        if (readResult.Status == GattCommunicationStatus.Success)
-        {
-            // Console.WriteLine("Value read length: " + readResult.Value.Length);
-            using (var dataReader = DataReader.FromBuffer(readResult.Value))
-            {
-                // Set encoding (Utf8 is most common; also supports Utf16LE and Utf16BE)
-                dataReader.UnicodeEncoding = UnicodeEncoding.Utf8;
-                Console.WriteLine("Device name: " + dataReader.ReadString(readResult.Value.Length));
-            }
-        }
+        if (readResult.Status != GattCommunicationStatus.Success) return;
+        
+        // Console.WriteLine("Value read length: " + readResult.Value.Length);
+        var dataReader = DataReader.FromBuffer(readResult.Value);
+        
+        // Set encoding (Utf8 is most common; also supports Utf16LE and Utf16BE)
+        dataReader.UnicodeEncoding = UnicodeEncoding.Utf8;
+        Console.WriteLine("Device name: " + dataReader.ReadString(readResult.Value.Length));
     }
 
 
     private static void ReadAppearance(BluetoothLEDevice connectedDevice)
     {
-        Guid genericAccessServiceUuid = new Guid("00001800-0000-1000-8000-00805f9b34fb");
-        Guid appearanceCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A01);
+        var genericAccessServiceUuid = new Guid("00001800-0000-1000-8000-00805f9b34fb");
+        var appearanceCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A01);
 
         Console.WriteLine("Reading Appearance Characteristic: " + appearanceCharacteristicUuid);
 
@@ -915,31 +919,31 @@ public static class ReadGlucoseMeterData
 
         var readResult = appearanceCharacteristic.ReadValueAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
 
-        if (readResult.Status == GattCommunicationStatus.Success)
-        {
-            //Console.WriteLine("Value read length: " + readResult.Value.Length);
-            byte[] bytes = readResult.Value.ToArray();
-            string hex = Convert.ToHexString(bytes);
-            Console.WriteLine("Bytes received: " + hex);
-            int value = bytes[0] | (bytes[1] << 8);
-            Console.WriteLine("Appearance Value: " + value);
-        }
+        if (readResult.Status != GattCommunicationStatus.Success) return;
+        
+        //Console.WriteLine("Value read length: " + readResult.Value.Length);
+        
+        var bytes = readResult.Value.ToArray();
+        var hex = Convert.ToHexString(bytes);
+        Console.WriteLine("Bytes received: " + hex);
+        var value = bytes[0] | (bytes[1] << 8);
+        Console.WriteLine("Appearance Value: " + value);
     }
 
     private static void ReadDeviceInformation(BluetoothLEDevice connectedDevice)
     {
-        Guid deviceInformationServiceUuid = BluetoothUuidHelper.FromShortId(0x180A);
+        var deviceInformationServiceUuid = BluetoothUuidHelper.FromShortId(0x180A);
 
-        Guid manufacturerNameStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A29);
-        Guid modelNumberStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A24);
-        Guid serialNumberStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A25);
-        Guid hardwareRevisionStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A27);
-        Guid firmwareRevisionStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A26);
-        Guid softwareRevisionStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A28);
-        Guid systemIdCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A23);
-        Guid ieee1107320601RegulatoryCertificationDataListCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A2A);
-        Guid pnpIdCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A50);
-        Guid udiForMedicalDevicesCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2BFF);
+        var manufacturerNameStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A29);
+        var modelNumberStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A24);
+        var serialNumberStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A25);
+        var hardwareRevisionStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A27);
+        var firmwareRevisionStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A26);
+        var softwareRevisionStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A28);
+        var systemIdCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A23);
+        var ieee1107320601RegulatoryCertificationDataListCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A2A);
+        var pnpIdCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A50);
+        var udiForMedicalDevicesCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2BFF);
 
 
         Console.WriteLine("Reading Device Information Service characteristics:");
@@ -989,8 +993,8 @@ public static class ReadGlucoseMeterData
         if (readResult.Status == GattCommunicationStatus.Success)
         {
             //Console.WriteLine("Value read length: " + readResult.Value.Length);
-            byte[] bytes = readResult.Value.ToArray();
-            string hex = Convert.ToHexString(bytes);
+            var bytes = readResult.Value.ToArray();
+            var hex = Convert.ToHexString(bytes);
             Console.WriteLine(description + " Characteristic hex values: " + hex);
             Console.WriteLine(description + " Characteristic value: " + Encoding.UTF8.GetString(bytes));
         }
@@ -1004,9 +1008,9 @@ public static class ReadGlucoseMeterData
 
     private static void ReadSpecial(BluetoothLEDevice connectedDevice, string serviceUuid, string characteristicUuid)
     {
-        Guid specialServiceUuid = new Guid(serviceUuid);
+        var specialServiceUuid = new Guid(serviceUuid);
 
-        Guid specialCharacteristicUuid = new Guid(characteristicUuid);
+        var specialCharacteristicUuid = new Guid(characteristicUuid);
 
         Console.WriteLine("Reading special Service characteristics:");
 
