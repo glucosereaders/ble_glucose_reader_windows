@@ -99,13 +99,13 @@ public static class ReadGlucoseMeterData
                     or BluetoothLEAdvertisementType.ConnectableDirected
                     or BluetoothLEAdvertisementType.Extended)
                 {
-                    Console.WriteLine("Found Glucose Service device");
-
-                    Console.WriteLine("Adv device address: " + advert.BluetoothAddress);
-                    Console.WriteLine("Adv local name: " + advert.Advertisement.LocalName);
-                    Console.WriteLine("Adv type:" + advert.AdvertisementType);
-                    Console.WriteLine($"IsScannable: {isScannable}");
-                    Console.WriteLine($"IsConnectable: {isConnectable}");
+                    // Console.WriteLine("Found Glucose Service device");
+                    //
+                    // Console.WriteLine("Adv device address: " + advert.BluetoothAddress);
+                    // Console.WriteLine("Adv local name: " + advert.Advertisement.LocalName);
+                    // Console.WriteLine("Adv type:" + advert.AdvertisementType);
+                    // Console.WriteLine($"IsScannable: {isScannable}");
+                    // Console.WriteLine($"IsConnectable: {isConnectable}");
 
                     if (!isConnectable)
                     {
@@ -232,7 +232,7 @@ public static class ReadGlucoseMeterData
         if (selectedDeviceBluetoothAddress != 0)
         {
             var outputFileName = CreateFileName(devices[selectedDeviceBluetoothAddress]);
-            Console.WriteLine("Connecting to Glucose Service device '" + _providedDeviceLocalName + "'");
+            Console.WriteLine("Connecting to Glucose Service device '" + devices[selectedDeviceBluetoothAddress] + "'");
             await ReadGlucoseServiceDevice(selectedDeviceBluetoothAddress, outputFileName);
             Console.WriteLine("Wrote data to file '" + outputFileName + "'");
         }
@@ -431,7 +431,7 @@ public static class ReadGlucoseMeterData
             return;
         }
 
-        Console.WriteLine("Awaiting data from device. Waiting " + _readInterval + " seconds");
+        Console.WriteLine("Awaiting data from device. Waiting for up to " + _readInterval + " seconds");
 
         await Task.WhenAny(readComplete.Task, Task.Delay(TimeSpan.FromSeconds(_readInterval)));
 
