@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices.WindowsRuntime;
+﻿using System.Globalization;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
@@ -14,9 +15,10 @@ namespace read_bt_glucose_meter_cs_app.bt_glucose_meter_cs;
 
 public static class ReadGlucoseMeterData
 {
-    private static int _scanInterval = 10;
-    private static int _readInterval = 30;
+    private static int _scanDuration = 10;
+    private static int _readDuration = 30;
     private static string _providedDeviceLocalName = "";
+    private static string _outputMeasurementUnit = "mmol";
 
     private static readonly Guid GlucoseServiceGuid = BluetoothUuidHelper.FromShortId(0x1808);
 
@@ -30,36 +32,39 @@ public static class ReadGlucoseMeterData
         Measurements = []; // <seqno, (timestamp, measurement, hasMealCtx, mealCtx)>
 
 
-    private static TaskCompletionSource<bool> scanComplete = new TaskCompletionSource<bool>();
-    private static TaskCompletionSource<bool> readComplete = new TaskCompletionSource<bool>();
-    
-    
+    private static readonly TaskCompletionSource<bool> ScanComplete = new();
+    private static readonly TaskCompletionSource<bool> ReadComplete = new();
+
+    private static readonly Dictionary<ulong, string> Devices = new();
+    private static bool _foundNamedDevice;
+    private static ulong _selectedDeviceBluetoothAddress;
+
     public static async Task Main(string[] args)
     {
-        ulong selectedDeviceBluetoothAddress = 0;
-
         foreach (var arg in args)
         {
-            // Console.WriteLine(arg);
-
-            if (arg.StartsWith("--scanInterval="))
+            if (arg.StartsWith("--scanDuration="))
             {
-                _scanInterval = int.Parse(arg["--scanInterval=".Length..]);
-                //Console.WriteLine($"Arg: Scan Interval: { _scanInterval}");
+                _scanDuration = int.Parse(arg["--scanDuration=".Length..]);
             }
             else if (arg.StartsWith("--name="))
             {
                 _providedDeviceLocalName = arg["--name=".Length..];
-                //Console.WriteLine($"Arg: Device Local Name: {_deviceLocalName}");
             }
-            else if (arg.StartsWith("--readInterval="))
+            else if (arg.StartsWith("--readDuration="))
             {
-                _readInterval = int.Parse(arg["--readInterval=".Length..]);
-                //Console.WriteLine($"Arg: Scan Interval: { _readInterval}");
+                _readDuration = int.Parse(arg["--readDuration=".Length..]);
+            }
+            else if (arg.StartsWith("--unit="))
+            {
+                _outputMeasurementUnit = arg["--unit=".Length..];
+
+                if (_outputMeasurementUnit is "mmol" or "mg") continue;
+
+                await Console.Error.WriteLineAsync("Invalid value for unit: " + _outputMeasurementUnit);
+                return;
             }
         }
-        
-
 
         // create ble advertisement watcher
         var adapter = await BluetoothAdapter.GetDefaultAsync();
@@ -75,120 +80,24 @@ public static class ReadGlucoseMeterData
         }
 
 
-        var foundNamedDevice = false;
-        var devices = new Dictionary<ulong, string>();
-
-
-        advertisementWatcher.Received += async (_, advert) =>
-        {
-            var isScannable = advert.IsScannable;
-            var isConnectable = advert.IsConnectable;
-
-            // Add devices with Glucose Service
-            if (advert.Advertisement.ServiceUuids.Contains(GlucoseServiceGuid))
-            {
-                // Skip devices found previously
-                if (devices.ContainsKey(advert.BluetoothAddress))
-                {
-                    // Console.WriteLine("Found existing Glucose Service device");
-                    return;
-                }
-
-                // Expect connectable advertising type
-                if (advert.AdvertisementType is BluetoothLEAdvertisementType.ConnectableUndirected
-                    or BluetoothLEAdvertisementType.ConnectableDirected
-                    or BluetoothLEAdvertisementType.Extended)
-                {
-                    // Console.WriteLine("Found Glucose Service device");
-                    //
-                    // Console.WriteLine("Adv device address: " + advert.BluetoothAddress);
-                    // Console.WriteLine("Adv local name: " + advert.Advertisement.LocalName);
-                    // Console.WriteLine("Adv type:" + advert.AdvertisementType);
-                    // Console.WriteLine($"IsScannable: {isScannable}");
-                    // Console.WriteLine($"IsConnectable: {isConnectable}");
-
-                    if (!isConnectable)
-                    {
-                        // Should never happen
-                        await Console.Error.WriteLineAsync("Found non-connectable Glucose Service device");
-                        return;
-                    }
-
-                    // Expecting scan response to set local name
-                    // however, valid local name may be set already here 
-                    devices.Add(advert.BluetoothAddress, advert.Advertisement.LocalName);
-                }
-                else
-                {
-                    Console.WriteLine("Found Glucose Service device with unexpected advertising type: " +
-                                      advert.AdvertisementType);
-                }
-            }
-            // Handle scan response
-            else if (devices.ContainsKey(advert.BluetoothAddress))
-            {
-                if (advert.AdvertisementType == BluetoothLEAdvertisementType.ScanResponse)
-                {
-                    // Skip empty scan response
-                    if (advert.Advertisement.LocalName == "") return;
-
-                    // Skip repeating scan response
-                    if (devices[advert.BluetoothAddress] == advert.Advertisement.LocalName) return;
-
-                    // Skip devices that are not scannable nor connectable - likely an error state
-                    if (!isScannable || !isConnectable)
-                    {
-                        // Should never happen
-                        Console.WriteLine("Found non-scannable or non-connectable Glucose Service device");
-                        return;
-                    }
-
-                    Console.WriteLine("Found Glucose Service device - scan response");
-
-                    Console.WriteLine("Adv device address: " + advert.BluetoothAddress);
-                    Console.WriteLine("Adv type:" + advert.AdvertisementType);
-                    Console.WriteLine("Adv local name: " + advert.Advertisement.LocalName);
-                    Console.WriteLine($"IsScannable: {isScannable}");
-                    Console.WriteLine($"IsConnectable: {isConnectable}");
-
-
-                    // Set local name
-                    devices[advert.BluetoothAddress] = advert.Advertisement.LocalName;
-
-                    // Continue scanning until time out, to find all possible devices that provice glucose service
-                    // unless device matches name provided 
-                    if (advert.Advertisement.LocalName != _providedDeviceLocalName) return;
-
-                    Console.WriteLine("Found named Glucose Service device");
-
-                    foundNamedDevice = true;
-                    selectedDeviceBluetoothAddress = advert.BluetoothAddress;
-                        
-                    scanComplete.TrySetResult(true);
-                }
-                else
-                {
-                    Console.WriteLine("Found Glucose Service device with unexpected advertising type: " +
-                                      advert.AdvertisementType);
-                }
-            }
-        };
+        // declare advertising callback handler
+        advertisementWatcher.Received += advertisementWatcherOnReceived;
 
 
         // Start watcher and scan
-        Console.WriteLine("Scanning for BLE Glucose Service devices for up to " + _scanInterval + " seconds");
+        Console.WriteLine("Scanning for BLE Glucose Service devices for up to " + _scanDuration + " seconds");
         advertisementWatcher.Start();
 
-        await Task.WhenAny(scanComplete.Task, Task.Delay(TimeSpan.FromSeconds(_scanInterval)));
+        await Task.WhenAny(ScanComplete.Task, Task.Delay(TimeSpan.FromSeconds(_scanDuration)));
 
-        if (!foundNamedDevice)
+        if (!_foundNamedDevice)
         {
-            if (devices.Count > 0)
+            if (Devices.Count > 0)
             {
                 Console.WriteLine("Found Glucose Service devices");
                 Console.WriteLine("Choose device to connect to:");
                 var i = 1;
-                foreach (var device in devices)
+                foreach (var device in Devices)
                 {
                     Console.WriteLine($"[{i++}]: {device.Value}");
                 }
@@ -196,14 +105,14 @@ public static class ReadGlucoseMeterData
                 Console.Write("> ");
                 if (int.TryParse(Console.ReadLine(), out var numSelected))
                 {
-                    if (numSelected <= 0 || numSelected > devices.Count)
+                    if (numSelected <= 0 || numSelected > Devices.Count)
                     {
                         await Console.Error.WriteLineAsync("Invalid number provided");
                     }
                     else
                     {
-                        var selectedDevice = devices.ElementAt(numSelected - 1);
-                        selectedDeviceBluetoothAddress = selectedDevice.Key;
+                        var selectedDevice = Devices.ElementAt(numSelected - 1);
+                        _selectedDeviceBluetoothAddress = selectedDevice.Key;
                     }
                 }
                 else
@@ -225,15 +134,13 @@ public static class ReadGlucoseMeterData
             advertisementWatcher.Stop();
         }
 
-        Console.WriteLine("Selected device: " + selectedDeviceBluetoothAddress + ", name: " +
-                          devices[selectedDeviceBluetoothAddress]);
 
-
-        if (selectedDeviceBluetoothAddress != 0)
+        if (_selectedDeviceBluetoothAddress != 0)
         {
-            var outputFileName = CreateFileName(devices[selectedDeviceBluetoothAddress]);
-            Console.WriteLine("Connecting to Glucose Service device '" + devices[selectedDeviceBluetoothAddress] + "'");
-            await ReadGlucoseServiceDevice(selectedDeviceBluetoothAddress, outputFileName);
+            var outputFileName = CreateFileName(Devices[_selectedDeviceBluetoothAddress]);
+            Console.WriteLine("Connecting to Glucose Service device '" + Devices[_selectedDeviceBluetoothAddress] +
+                              "'");
+            await ReadGlucoseServiceDevice(_selectedDeviceBluetoothAddress, outputFileName);
             Console.WriteLine("Wrote data to file '" + outputFileName + "'");
         }
         else
@@ -241,6 +148,87 @@ public static class ReadGlucoseMeterData
             // Bug. Should never happen
             await Console.Error.WriteLineAsync("Bug? No glucose service devices found");
         }
+    }
+
+    private static void advertisementWatcherOnReceived(BluetoothLEAdvertisementWatcher watcher,
+        BluetoothLEAdvertisementReceivedEventArgs advert)
+    {
+        var isScannable = advert.IsScannable;
+        var isConnectable = advert.IsConnectable;
+
+        // Add devices with Glucose Service
+        if (advert.Advertisement.ServiceUuids.Contains(GlucoseServiceGuid))
+        {
+            // Skip devices found previously
+            if (Devices.ContainsKey(advert.BluetoothAddress))
+            {
+                return;
+            }
+
+            // Expect connectable advertising type
+            if (advert.AdvertisementType is BluetoothLEAdvertisementType.ConnectableUndirected
+                or BluetoothLEAdvertisementType.ConnectableDirected
+                or BluetoothLEAdvertisementType.Extended)
+            {
+                if (!isConnectable)
+                {
+                    // Should never happen
+                    Console.Error.WriteLineAsync("Found non-connectable Glucose Service device");
+                    return;
+                }
+
+                // Expecting scan response to set local name
+                // however, valid local name may be set already here 
+                Devices.Add(advert.BluetoothAddress, advert.Advertisement.LocalName);
+            }
+            else
+            {
+                Console.WriteLine("Found Glucose Service device with unexpected advertising type: " +
+                                  advert.AdvertisementType);
+            }
+        }
+        // Handle scan response
+        else if (Devices.ContainsKey(advert.BluetoothAddress))
+        {
+            if (advert.AdvertisementType == BluetoothLEAdvertisementType.ScanResponse)
+            {
+                // Skip empty scan response
+                if (advert.Advertisement.LocalName == "") return;
+
+                // Skip repeating scan response
+                if (Devices[advert.BluetoothAddress] == advert.Advertisement.LocalName) return;
+
+                // Skip devices that are not scannable nor connectable - likely an error state
+                if (!isScannable || !isConnectable)
+                {
+                    // Should never happen
+                    Console.WriteLine("Found non-scannable or non-connectable Glucose Service device");
+                    return;
+                }
+
+                // Set local name
+                Devices[advert.BluetoothAddress] = advert.Advertisement.LocalName;
+
+                // Continue scanning until time out, to find all possible devices that provice glucose service
+                // unless device matches name provided 
+                if (advert.Advertisement.LocalName != _providedDeviceLocalName) return;
+
+                Console.WriteLine("Found named Glucose Service device");
+
+                _foundNamedDevice = true;
+                _selectedDeviceBluetoothAddress = advert.BluetoothAddress;
+
+                ScanComplete.TrySetResult(true);
+            }
+            else
+            {
+                Console.WriteLine("Found Glucose Service device with unexpected advertising type: " +
+                                  advert.AdvertisementType);
+            }
+        }
+
+        _foundNamedDevice = false;
+        _selectedDeviceBluetoothAddress = 0;
     }
 
 
@@ -431,9 +419,9 @@ public static class ReadGlucoseMeterData
             return;
         }
 
-        Console.WriteLine("Awaiting data from device. Waiting for up to " + _readInterval + " seconds");
+        Console.WriteLine("Awaiting data from device. Waiting for up to " + _readDuration + " seconds");
 
-        await Task.WhenAny(readComplete.Task, Task.Delay(TimeSpan.FromSeconds(_readInterval)));
+        await Task.WhenAny(ReadComplete.Task, Task.Delay(TimeSpan.FromSeconds(_readDuration)));
 
         // TODO: Check to see if turning off indicate and notify matters 
         // Clean-up
@@ -444,8 +432,9 @@ public static class ReadGlucoseMeterData
                 GattClientCharacteristicConfigurationDescriptorValue.None);
 
         // Turn off notify on glucose measurement
-        await glucoseMeasurementCharacteristic.Characteristics[0].WriteClientCharacteristicConfigurationDescriptorAsync(
-            GattClientCharacteristicConfigurationDescriptorValue.None);
+        await glucoseMeasurementCharacteristic.Characteristics[0]
+            .WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue.None);
 
         // Turn off notify on glucose measurement context
         if (glucoseMeasurementContextCharacteristic.Characteristics.Count != 0)
@@ -467,16 +456,22 @@ public static class ReadGlucoseMeterData
 
         var outputWriter = new StreamWriter(outputFileName);
 
-        // TODO: evaluate header data correctness
         // Write header
-        await outputWriter.WriteLineAsync("date_time,mmol_l,meal_ctx");
-
-        // TODO: handle unit conversion
-
+        await outputWriter.WriteLineAsync("date_time,measured_value,meal_context");
+        
         // Write all received records to file
         foreach (var record in Measurements.Values)
-            await outputWriter.WriteLineAsync(record.Item1?.ToString("yyyy-MM-dd HH:mm:ss") + ", " + record.Item2 +
-                                              (record.Item3 ? ", " + record.Item4 : ""));
+        {
+            var value = record.Item2;
+            if (_outputMeasurementUnit == "mg")
+            {
+                value *= 18.016f;
+            }
+
+            await outputWriter.WriteLineAsync(
+                string.Create(CultureInfo.InvariantCulture,
+                    $"{record.Item1:yyyy-MM-dd HH:mm:ss},{value:F1}{(record.Item3 ? $",{record.Item4}" : "")}"));
+        }
 
         await outputWriter.FlushAsync();
         outputWriter.Close();
@@ -491,7 +486,7 @@ public static class ReadGlucoseMeterData
         else
         {
             Console.WriteLine("Attempting to pair device. Activate pairing on device");
-            Console.WriteLine("Press enter to continue.");
+            Console.Write("Press enter to continue.");
             Console.ReadLine();
 
             // TODO: consider need for vendor-specific pairing kinds and protection levels
@@ -508,7 +503,7 @@ public static class ReadGlucoseMeterData
 
             if (devicePairingResult.Status != DevicePairingResultStatus.Paired)
             {
-                Console.WriteLine("Failed to pair device. Status: " + devicePairingResult.Status);
+                await Console.Error.WriteLineAsync("Failed to pair device. Status: " + devicePairingResult.Status);
                 Environment.Exit(1);
             }
         }
@@ -519,7 +514,6 @@ public static class ReadGlucoseMeterData
     private static void GlucoseMeasurementContextCharacteristic_ValueChanged(GattCharacteristic sender,
         GattValueChangedEventArgs args)
     {
-        //Console.WriteLine("GlucoseMeasurementContextCharacteristic_ValueChanged");
 
         // TODO: find alternative to CryptographicBuffer.CopyToByteArray
         CryptographicBuffer.CopyToByteArray(args.CharacteristicValue, out var data);
@@ -577,9 +571,10 @@ public static class ReadGlucoseMeterData
 
         // Verify response
         if (data[0] != 6 && data[1] != 0 && data[2] != 1 && data[3] != 1)
-            Console.Error.WriteLine("Unexpected response from RecordAccessControlPoint: " + BitConverter.ToString(data));
+            Console.Error.WriteLine("Unexpected response from RecordAccessControlPoint: " +
+                                    BitConverter.ToString(data));
 
-        readComplete.TrySetResult(true);
+        ReadComplete.TrySetResult(true);
     }
 
 
@@ -624,7 +619,6 @@ public static class ReadGlucoseMeterData
         // var type = typeSample >>> 4;
         // var sample = typeSample & 0x0F;
 
-        // TODO: check unit flag, for now assumes mmol/L
         // See 3.1.1.5 Glucose Concentration Field and Type-Sample Location Field
         var glucoseConcentrationInUnitsOfMmolPerL = (flags & 4) == 4;
 
@@ -659,15 +653,26 @@ public static class ReadGlucoseMeterData
             timestamp = timestamp.AddMinutes(timeOffset);
         }
 
+        // Set exponential increase according to stored base unit (3 for mmol/L, 5 for mg/dL)
+        var incExp = 3;
+        if (!glucoseConcentrationInUnitsOfMmolPerL)
+        {
+            incExp = 5;
+        }
 
         // Read glucose concentration
         // See 3.1.1.5 Glucose Concentration Field and Type-Sample Location Field
         // Two octets are read using low endian order then converted from SFLOAT / MedFloat16 to float
-        float glucoseConcentration;
+        var glucoseConcentration = timeOffsetFieldPresent
+            ? ConvertMedFloat16(data[13], data[12], incExp)
+            : ConvertMedFloat16(data[11], data[10], incExp);
 
-        glucoseConcentration = timeOffsetFieldPresent
-            ? ConvertMedFloat16(data[13], data[12])
-            : ConvertMedFloat16(data[11], data[10]);
+
+        // Convert base unit from mg/dL to mmol/L
+        if (!glucoseConcentrationInUnitsOfMmolPerL)
+        {
+            glucoseConcentration /= 18.016f;
+        }
 
         return (seqNo, timestamp, glucoseConcentration, recordIncludesContextInformation);
     }
@@ -680,14 +685,14 @@ public static class ReadGlucoseMeterData
     // "The 16-bit value contains a 4-bit exponent to base 10, followed by a 12-bit mantissa. Each is in twos-complement form"
     // See F.7 Short floating point data structure – SFLOAT-Type
     // and F.8 Expression of precision of floating point numbers
-    private static float ConvertMedFloat16(byte hi, byte lo)
+    private static float ConvertMedFloat16(byte hi, byte lo, int incExp)
     {
         // Get exponent from hi byte, handling sign in conversion
         var exp = hi >>> 7 == 1 ? -(((byte)~hi >>> 4) + 1) : hi >>> 4;
         // Get mantissa from lo + hi 4 bits
         var mantissa = lo | ((hi & 0x0F) << 8);
         // Convert to float, adjusting exponent, assumes value is in mol/L - converting to mmol/L
-        var val = (float)(mantissa * Math.Pow(10, exp + 3));
+        var val = (float)(mantissa * Math.Pow(10, exp + incExp));
 
         return val;
     }
@@ -744,10 +749,8 @@ public static class ReadGlucoseMeterData
 
     private static string CreateFileName(string deviceName)
     {
-        var currentDateTime = DateTime.Today;
-        return (deviceName != "" ? deviceName : "glucose_data") + "_" + currentDateTime.Year + "-" +
-               currentDateTime.Month + "-" + currentDateTime.Day +
-               ".csv";
+        var prefix = !string.IsNullOrWhiteSpace(deviceName) ? deviceName : "glucose_data";
+        return $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
     }
 
 
@@ -822,9 +825,9 @@ public static class ReadGlucoseMeterData
             // Discover characteristics for each service
             var gattCharacteristicsResult = gattDeviceService
                 .GetCharacteristicsAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
-            
+
             if (gattCharacteristicsResult.Status != GattCommunicationStatus.Success) continue;
-            
+
             foreach (var gattCharacteristic in gattCharacteristicsResult.Characteristics)
             {
                 Console.WriteLine($"  ├─ Characteristic UUID: {gattCharacteristic.Uuid}");
@@ -832,9 +835,9 @@ public static class ReadGlucoseMeterData
 
                 var descResult =
                     gattCharacteristic.GetDescriptorsAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
-                    
+
                 if (descResult.Status != GattCommunicationStatus.Success) continue;
-                    
+
                 foreach (var descriptor in descResult.Descriptors)
                 {
                     Console.WriteLine($"  │    └─ Descriptor UUID: {descriptor.Uuid}");
@@ -861,7 +864,8 @@ public static class ReadGlucoseMeterData
         }
 
         var service = servicesResult.Services[0];
-        var charsResult = service.GetCharacteristicsForUuidAsync(deviceNameCharacteristicUuid).GetAwaiter().GetResult();
+        var charsResult = service.GetCharacteristicsForUuidAsync(deviceNameCharacteristicUuid).GetAwaiter()
+            .GetResult();
         if (charsResult.Status != GattCommunicationStatus.Success || charsResult.Characteristics.Count == 0)
         {
             Console.WriteLine("Device Name Characteristic not found.");
@@ -874,13 +878,14 @@ public static class ReadGlucoseMeterData
         PrintCharacteristicFlags(deviceNameCharacteristic);
 
 
-        var readResult = deviceNameCharacteristic.ReadValueAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
+        var readResult = deviceNameCharacteristic.ReadValueAsync(BluetoothCacheMode.Uncached).GetAwaiter()
+            .GetResult();
 
         if (readResult.Status != GattCommunicationStatus.Success) return;
-        
+
         // Console.WriteLine("Value read length: " + readResult.Value.Length);
         var dataReader = DataReader.FromBuffer(readResult.Value);
-        
+
         // Set encoding (Utf8 is most common; also supports Utf16LE and Utf16BE)
         dataReader.UnicodeEncoding = UnicodeEncoding.Utf8;
         Console.WriteLine("Device name: " + dataReader.ReadString(readResult.Value.Length));
@@ -904,7 +909,8 @@ public static class ReadGlucoseMeterData
         }
 
         var service = servicesResult.Services[0];
-        var charsResult = service.GetCharacteristicsForUuidAsync(appearanceCharacteristicUuid).GetAwaiter().GetResult();
+        var charsResult = service.GetCharacteristicsForUuidAsync(appearanceCharacteristicUuid).GetAwaiter()
+            .GetResult();
         if (charsResult.Status != GattCommunicationStatus.Success || charsResult.Characteristics.Count == 0)
         {
             Console.WriteLine("Appearance Characteristic not found.");
@@ -917,12 +923,13 @@ public static class ReadGlucoseMeterData
         PrintCharacteristicFlags(appearanceCharacteristic);
 
 
-        var readResult = appearanceCharacteristic.ReadValueAsync(BluetoothCacheMode.Uncached).GetAwaiter().GetResult();
+        var readResult = appearanceCharacteristic.ReadValueAsync(BluetoothCacheMode.Uncached).GetAwaiter()
+            .GetResult();
 
         if (readResult.Status != GattCommunicationStatus.Success) return;
-        
+
         //Console.WriteLine("Value read length: " + readResult.Value.Length);
-        
+
         var bytes = readResult.Value.ToArray();
         var hex = Convert.ToHexString(bytes);
         Console.WriteLine("Bytes received: " + hex);
@@ -941,7 +948,8 @@ public static class ReadGlucoseMeterData
         var firmwareRevisionStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A26);
         var softwareRevisionStringCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A28);
         var systemIdCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A23);
-        var ieee1107320601RegulatoryCertificationDataListCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A2A);
+        var ieee1107320601RegulatoryCertificationDataListCharacteristicUuid =
+            BluetoothUuidHelper.FromShortId(0x2A2A);
         var pnpIdCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2A50);
         var udiForMedicalDevicesCharacteristicUuid = BluetoothUuidHelper.FromShortId(0x2BFF);
 
@@ -1006,7 +1014,8 @@ public static class ReadGlucoseMeterData
     }
 
 
-    private static void ReadSpecial(BluetoothLEDevice connectedDevice, string serviceUuid, string characteristicUuid)
+    private static void ReadSpecial(BluetoothLEDevice connectedDevice, string serviceUuid,
+        string characteristicUuid)
     {
         var specialServiceUuid = new Guid(serviceUuid);
 
