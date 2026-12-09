@@ -18,7 +18,7 @@ Developed using JetBrains Rider 2025.3.1 - 2026.3.0.2
 
 Tested with Visual Studio 2022 amd Visual Studio 2026
 
-Writes measurements to file [device name]_[YYYYMMDD]_[HHMMSS].csv'
+Writes measurements to file [device name]\_[YYYYMMDD]\_[HHMMSS].csv'
 
 Command line options:
 
