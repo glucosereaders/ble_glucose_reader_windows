@@ -41,30 +41,7 @@ public static class ReadGlucoseMeterData
 
     public static async Task Main(string[] args)
     {
-        foreach (var arg in args)
-        {
-            if (arg.StartsWith("--scanDuration="))
-            {
-                _scanDuration = int.Parse(arg["--scanDuration=".Length..]);
-            }
-            else if (arg.StartsWith("--name="))
-            {
-                _providedDeviceLocalName = arg["--name=".Length..];
-            }
-            else if (arg.StartsWith("--readDuration="))
-            {
-                _readDuration = int.Parse(arg["--readDuration=".Length..]);
-            }
-            else if (arg.StartsWith("--unit="))
-            {
-                _outputMeasurementUnit = arg["--unit=".Length..];
-
-                if (_outputMeasurementUnit is "mmol" or "mg") continue;
-
-                await Console.Error.WriteLineAsync("Invalid value for unit: " + _outputMeasurementUnit);
-                return;
-            }
-        }
+        if (await ProcessCommandLineArgs(args)) return;
 
         // create ble advertisement watcher
         var adapter = await BluetoothAdapter.GetDefaultAsync();
@@ -148,6 +125,36 @@ public static class ReadGlucoseMeterData
             // Bug. Should never happen
             await Console.Error.WriteLineAsync("Bug? No glucose service devices found");
         }
+    }
+
+    private static async Task<bool> ProcessCommandLineArgs(string[] args)
+    {
+        foreach (var arg in args)
+        {
+            if (arg.StartsWith("--scanDuration="))
+            {
+                _scanDuration = int.Parse(arg["--scanDuration=".Length..]);
+            }
+            else if (arg.StartsWith("--name="))
+            {
+                _providedDeviceLocalName = arg["--name=".Length..];
+            }
+            else if (arg.StartsWith("--readDuration="))
+            {
+                _readDuration = int.Parse(arg["--readDuration=".Length..]);
+            }
+            else if (arg.StartsWith("--unit="))
+            {
+                _outputMeasurementUnit = arg["--unit=".Length..];
+
+                if (_outputMeasurementUnit is "mmol" or "mg") continue;
+
+                await Console.Error.WriteLineAsync("Invalid value for unit: " + _outputMeasurementUnit);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void advertisementWatcherOnReceived(BluetoothLEAdvertisementWatcher watcher,
