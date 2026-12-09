@@ -1,13 +1,10 @@
 ﻿using System.Globalization;
-using System.Runtime.InteropServices.WindowsRuntime;
-using System.Text;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Devices.Enumeration;
 using Windows.Security.Cryptography;
 using Windows.Storage.Streams;
-using UnicodeEncoding = Windows.Storage.Streams.UnicodeEncoding;
 
 namespace read_bt_glucose_meter_cs_app.bt_glucose_meter_cs;
 
@@ -465,7 +462,7 @@ public static class ReadGlucoseMeterData
 
         // Write header
         await outputWriter.WriteLineAsync("date_time,measured_value,meal_context");
-        
+
         // Write all received records to file
         foreach (var record in Measurements.Values)
         {
@@ -521,7 +518,6 @@ public static class ReadGlucoseMeterData
     private static void GlucoseMeasurementContextCharacteristic_ValueChanged(GattCharacteristic sender,
         GattValueChangedEventArgs args)
     {
-
         // TODO: find alternative to CryptographicBuffer.CopyToByteArray
         CryptographicBuffer.CopyToByteArray(args.CharacteristicValue, out var data);
 
@@ -759,5 +755,4 @@ public static class ReadGlucoseMeterData
         var prefix = !string.IsNullOrWhiteSpace(deviceName) ? deviceName : "glucose_data";
         return $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
     }
-    
 }
