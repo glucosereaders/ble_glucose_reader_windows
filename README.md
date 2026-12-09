@@ -16,7 +16,7 @@ Can be backported to earlier .NET versions and Windows 10
 
 Developed using JetBrains Rider 2025.3.1 - 2026.3.0.2
 
-Tested with Visual Studio 2022 amd Visual Studio 2026
+Tested with Visual Studio 2022 and Visual Studio 2026
 
 Writes measurements to file [device name]\_[YYYYMMDD]\_[HHMMSS].csv'
 
